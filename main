@@ -1,0 +1,284 @@
+namespace DeliverySystem;
+
+public class InvalidDeliveryException : Exception
+{
+    public InvalidDeliveryException() { }
+    public InvalidDeliveryException(string message) : base(message) { }
+    public InvalidDeliveryException(string message, Exception inner) : base(message, inner) { }
+}
+
+public abstract class DeliveryMethod : IComparable<DeliveryMethod>
+{
+    private string _name = string.Empty;
+    private double _ratePerKg;
+
+    public string Name
+    {
+        get => _name;
+        set => _name = string.IsNullOrWhiteSpace(value)
+            ? throw new InvalidDeliveryException("Назва способу доставки не може бути порожньою.")
+            : value.Trim();
+    }
+
+    public double RatePerKg
+    {
+        get => _ratePerKg;
+        set => _ratePerKg = value <= 0
+            ? throw new InvalidDeliveryException("Тариф за кілограм має бути додатним числом.")
+            : value;
+    }
+
+    // Контрольна вартість для ваги 1 кг — використовується для природного сортування
+    public double ReferenceCost => CalculateCost(1.0);
+
+    protected DeliveryMethod(string name, double ratePerKg)
+    {
+        Name = name;
+        RatePerKg = ratePerKg;
+    }
+
+    protected static void ValidateWeight(double weightKg)
+    {
+        if (weightKg < 0)
+        {
+            throw new InvalidDeliveryException($"Вага посилки не може бути від'ємною (отримано: {weightKg} кг).");
+        }
+    }
+
+    public abstract double CalculateCost(double weightKg);
+
+    public virtual void PrintInfo()
+    {
+        Console.WriteLine($"Спосіб: {Name} | Базова ставка: {RatePerKg:F2} грн/кг | Контрольна ціна (1 кг): {ReferenceCost:F2} грн");
+    }
+
+    public int CompareTo(DeliveryMethod? other)
+    {
+        if (other is null) return 1;
+        return ReferenceCost.CompareTo(other.ReferenceCost);
+    }
+}
+
+public class StandardDelivery : DeliveryMethod
+{
+    public StandardDelivery(string name, double ratePerKg) : base(name, ratePerKg) { }
+
+    public StandardDelivery() : this("Стандартна доставка", 45.0) { }
+
+    public override double CalculateCost(double weightKg)
+    {
+        ValidateWeight(weightKg);
+        return weightKg * RatePerKg;
+    }
+
+    public override void PrintInfo()
+    {
+        Console.WriteLine($"[Стандарт] {Name}: ставка {RatePerKg:F2} грн/кг (без надбавок) | 1 кг = {ReferenceCost:F2} грн");
+    }
+}
+
+public class ExpressDelivery : DeliveryMethod
+{
+    private double _speedMultiplier;
+    private double _surcharge;
+
+    public double SpeedMultiplier
+    {
+        get => _speedMultiplier;
+        set => _speedMultiplier = value < 1.0
+            ? throw new InvalidDeliveryException("Коефіцієнт швидкості має бути не меншим за 1.0.")
+            : value;
+    }
+
+    public double Surcharge
+    {
+        get => _surcharge;
+        set => _surcharge = value < 0
+            ? throw new InvalidDeliveryException("Фіксована надбавка не може бути від'ємною.")
+            : value;
+    }
+
+    public ExpressDelivery(string name, double ratePerKg, double speedMultiplier, double surcharge)
+        : base(name, ratePerKg)
+    {
+        SpeedMultiplier = speedMultiplier;
+        Surcharge = surcharge;
+    }
+
+    public ExpressDelivery(string name, double ratePerKg)
+        : this(name, ratePerKg, speedMultiplier: 1.5, surcharge: 60.0) { }
+
+    public override double CalculateCost(double weightKg)
+    {
+        ValidateWeight(weightKg);
+        return weightKg * RatePerKg * SpeedMultiplier + Surcharge;
+    }
+
+    public override void PrintInfo()
+    {
+        Console.WriteLine(
+            $"[Експрес]  {Name}: ставка {RatePerKg:F2} грн/кг, множник x{SpeedMultiplier:F2}, " +
+            $"надбавка {Surcharge:F2} грн | 1 кг = {ReferenceCost:F2} грн");
+    }
+}
+
+class Program
+{
+    static void Main()
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        Console.InputEncoding = System.Text.Encoding.UTF8;
+
+        // Поліморфна колекція об'єктів базового типу, заповнена наперед у коді
+        List<DeliveryMethod> methods = new()
+        {
+            new StandardDelivery("Укрпошта Стандарт", 35.0),
+            new ExpressDelivery("Нова Пошта Експрес", 50.0, 1.4, 55.0),
+            new StandardDelivery("Meest Відділення", 30.0),
+            new ExpressDelivery("Кур'єрська доставка за 2 год", 60.0, 1.6, 80.0),
+        };
+
+        bool isRunning = true;
+        while (isRunning)
+        {
+            Console.WriteLine("\n=== Довідник способів доставки ===");
+            Console.WriteLine("0. Вихід");
+            Console.WriteLine("1. Додати спосіб доставки до довідника");
+            Console.WriteLine("2. Розрахувати вартість доставки");
+            Console.WriteLine("3. Показати всі способи доставки");
+            Console.WriteLine("4. Відсортувати від найдешевшого до найдорожчого");
+
+            int choice = ReadInt("Ваш вибір: ", 0, 4);
+            isRunning = choice switch
+            {
+                1 => HandleAddMethod(methods),
+                2 => HandleCalculate(methods),
+                3 => HandleShowAll(methods),
+                4 => HandleSort(methods),
+                0 => false,
+                _ => true
+            };
+        }
+
+        Console.WriteLine("Роботу завершено.");
+    }
+
+    static bool HandleAddMethod(List<DeliveryMethod> methods)
+    {
+        Console.WriteLine("Оберіть тип доставки: 1 - Стандартна, 2 - Експрес");
+        int type = ReadInt("Тип: ", 1, 2);
+
+        try
+        {
+            Console.Write("Назва служби/тарифу: ");
+            string name = Console.ReadLine() ?? string.Empty;
+            double rate = ReadDouble("Базова ставка за 1 кг (грн): ");
+
+            if (type == 1)
+            {
+                methods.Add(new StandardDelivery(name, rate));
+            }
+            else
+            {
+                double multiplier = ReadDouble("Коефіцієнт швидкості (>= 1.0): ");
+                double surcharge = ReadDouble("Фіксована надбавка (грн >= 0): ");
+                methods.Add(new ExpressDelivery(name, rate, multiplier, surcharge));
+            }
+
+            Console.WriteLine("Спосіб доставки успішно додано.");
+        }
+        catch (InvalidDeliveryException ex)
+        {
+            Console.WriteLine($"Помилка доменних даних: {ex.Message}");
+        }
+        catch (ArgumentException ex)
+        {
+            Console.WriteLine($"Помилка аргументу: {ex.Message}");
+        }
+
+        return true;
+    }
+
+    static bool HandleCalculate(List<DeliveryMethod> methods)
+    {
+        if (methods.Count == 0)
+        {
+            Console.WriteLine("Довідник порожній.");
+            return true;
+        }
+
+        for (int i = 0; i < methods.Count; i++)
+        {
+            Console.Write($"{i + 1}. ");
+            methods[i].PrintInfo();
+        }
+
+        int index = ReadInt("Оберіть номер способу доставки: ", 1, methods.Count) - 1;
+        double weight = ReadDouble("Введіть вагу посилки (кг): ");
+
+        try
+        {
+            double cost = methods[index].CalculateCost(weight);
+            Console.WriteLine($"Вартість доставки ({methods[index].Name}, {weight:F2} кг) = {cost:F2} грн");
+        }
+        catch (InvalidDeliveryException ex)
+        {
+            Console.WriteLine($"Помилка розрахунку: {ex.Message}");
+        }
+        finally
+        {
+            Console.WriteLine("Операцію розрахунку завершено.");
+        }
+
+        return true;
+    }
+
+    static bool HandleShowAll(List<DeliveryMethod> methods)
+    {
+        if (methods.Count == 0)
+        {
+            Console.WriteLine("Список способів доставки порожній.");
+            return true;
+        }
+
+        Console.WriteLine("\n--- Усі способи доставки (поліморфний виклик PrintInfo) ---");
+        foreach (DeliveryMethod method in methods)
+        {
+            method.PrintInfo();
+        }
+        return true;
+    }
+
+    static bool HandleSort(List<DeliveryMethod> methods)
+    {
+        methods.Sort();
+        Console.WriteLine("Способи доставки відсортовано за зростанням вартості (за 1 кг):");
+        return HandleShowAll(methods);
+    }
+
+    static double ReadDouble(string prompt)
+    {
+        while (true)
+        {
+            Console.Write(prompt);
+            if (double.TryParse(Console.ReadLine(), out double value))
+            {
+                return value;
+            }
+            Console.WriteLine("Некоректне значення. Введіть дійсне число.");
+        }
+    }
+
+    static int ReadInt(string prompt, int min, int max)
+    {
+        while (true)
+        {
+            Console.Write(prompt);
+            if (int.TryParse(Console.ReadLine(), out int value) && value >= min && value <= max)
+            {
+                return value;
+            }
+            Console.WriteLine($"Некоректне значення. Введіть ціле число від {min} до {max}.");
+        }
+    }
+}
